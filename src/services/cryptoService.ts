@@ -1,5 +1,7 @@
+import 'react-native-get-random-values';
 import nacl from 'tweetnacl';
 import naclUtil from 'tweetnacl-util';
+import auth from 'tweetnacl-auth';
 
 export interface KeyPairBase64 {
   publicKey: string;
@@ -118,13 +120,16 @@ export class CryptoService {
    * Generates a 32-byte pseudo-random key from key and input data.
    */
   static kdf(key: Uint8Array, input: Uint8Array): Uint8Array {
-    return nacl.auth(input, key);
+    return auth(input, key);
   }
 
   /**
    * Generates next Chain Key and Message Key from a current Chain Key.
    */
-  static advanceSymmetricRatchet(chainKey: Uint8Array): { nextChainKey: Uint8Array, messageKey: Uint8Array } {
+  static advanceSymmetricRatchet(chainKey: Uint8Array): {
+    nextChainKey: Uint8Array;
+    messageKey: Uint8Array;
+  } {
     // Input 1 for Message Key, 2 for Next Chain Key
     const messageInput = new Uint8Array([0x01]);
     const nextChainInput = new Uint8Array([0x02]);
@@ -138,7 +143,10 @@ export class CryptoService {
   /**
    * Root Ratchet step: Generates new Root Key and new Chain Key from a DH exchange.
    */
-  static advanceRootRatchet(rootKey: Uint8Array, dhOutput: Uint8Array): { nextRootKey: Uint8Array, nextChainKey: Uint8Array } {
+  static advanceRootRatchet(
+    rootKey: Uint8Array,
+    dhOutput: Uint8Array
+  ): { nextRootKey: Uint8Array; nextChainKey: Uint8Array } {
     // HKDF-like construction
     const kdfOutput1 = this.kdf(rootKey, dhOutput);
     const nextRootKey = this.kdf(kdfOutput1, new Uint8Array([0x01]));
@@ -153,7 +161,7 @@ export class CryptoService {
  */
 export class RatchetState {
   rootKey: Uint8Array;
-  
+
   // DH Ratchet
   dhKeyPair: KeyPairBase64;
   remoteDhPublicKeyBase64: string | null;
@@ -172,12 +180,18 @@ export class RatchetState {
   constructor(sharedSecret: Uint8Array, isInitiator: boolean, initialRemotePubKey?: string) {
     this.rootKey = sharedSecret;
     this.dhKeyPair = CryptoService.generateKeyPair();
-    
+
     if (isInitiator) {
       this.remoteDhPublicKeyBase64 = initialRemotePubKey!;
       // Initialize send chain via DH
-      const dhOutput = CryptoService.computeSharedKey(this.dhKeyPair.secretKey, this.remoteDhPublicKeyBase64);
-      const { nextRootKey, nextChainKey } = CryptoService.advanceRootRatchet(this.rootKey, dhOutput);
+      const dhOutput = CryptoService.computeSharedKey(
+        this.dhKeyPair.secretKey,
+        this.remoteDhPublicKeyBase64
+      );
+      const { nextRootKey, nextChainKey } = CryptoService.advanceRootRatchet(
+        this.rootKey,
+        dhOutput
+      );
       this.rootKey = nextRootKey;
       this.sendChainKey = nextChainKey;
     } else {
@@ -188,8 +202,14 @@ export class RatchetState {
   /**
    * Encrypt a payload using the Send Chain
    */
-  encrypt(plaintext: string): { ciphertextBase64: string, nonceBase64: string, dhPubKey: string, msgNum: number, prevChainLen: number } {
-    if (!this.sendChainKey) throw new Error("Send chain not initialized");
+  encrypt(plaintext: string): {
+    ciphertextBase64: string;
+    nonceBase64: string;
+    dhPubKey: string;
+    msgNum: number;
+    prevChainLen: number;
+  } {
+    if (!this.sendChainKey) throw new Error('Send chain not initialized');
 
     const { nextChainKey, messageKey } = CryptoService.advanceSymmetricRatchet(this.sendChainKey);
     this.sendChainKey = nextChainKey;
@@ -200,7 +220,7 @@ export class RatchetState {
       nonceBase64: payload.nonce,
       dhPubKey: this.dhKeyPair.publicKey,
       msgNum: this.sendCount,
-      prevChainLen: this.previousSendCount
+      prevChainLen: this.previousSendCount,
     };
 
     this.sendCount++;
@@ -210,52 +230,92 @@ export class RatchetState {
   /**
    * Decrypt a payload using the Receive Chain
    */
-  decrypt(ciphertextBase64: string, nonceBase64: string, dhPubKey: string, msgNum: number): string | null {
+  decrypt(
+    ciphertextBase64: string,
+    nonceBase64: string,
+    dhPubKey: string,
+    msgNum: number
+  ): string | null {
     // 1. Check skipped keys
     const mkKey = `${dhPubKey}_${msgNum}`;
     if (this.skippedMessageKeys[mkKey]) {
       const messageKey = this.skippedMessageKeys[mkKey];
-      delete this.skippedMessageKeys[mkKey];
-      return CryptoService.decryptMessage(ciphertextBase64, nonceBase64, messageKey);
+      const plaintext = CryptoService.decryptMessage(ciphertextBase64, nonceBase64, messageKey);
+      if (plaintext !== null) {
+        delete this.skippedMessageKeys[mkKey];
+      }
+      return plaintext;
     }
+
+    // Speculative state variables
+    let tempRootKey = this.rootKey;
+    let tempReceiveChainKey = this.receiveChainKey;
+    let tempSendChainKey = this.sendChainKey;
+    let tempDhKeyPair = this.dhKeyPair;
+    let tempRemoteDhPubKey = this.remoteDhPublicKeyBase64;
+    let tempReceiveCount = this.receiveCount;
+    let tempSendCount = this.sendCount;
+    let tempPrevSendCount = this.previousSendCount;
+    const tempSkippedMessageKeys: Record<string, Uint8Array> = {};
 
     // 2. Is this a new DH ratchet step?
     if (dhPubKey !== this.remoteDhPublicKeyBase64) {
-      this.previousSendCount = this.sendCount;
-      this.remoteDhPublicKeyBase64 = dhPubKey;
-      
+      tempPrevSendCount = tempSendCount;
+      tempRemoteDhPubKey = dhPubKey;
+
       // Compute Receive Chain
-      let dhOutput = CryptoService.computeSharedKey(this.dhKeyPair.secretKey, this.remoteDhPublicKeyBase64);
-      let roots = CryptoService.advanceRootRatchet(this.rootKey, dhOutput);
-      this.rootKey = roots.nextRootKey;
-      this.receiveChainKey = roots.nextChainKey;
+      let dhOutput = CryptoService.computeSharedKey(tempDhKeyPair.secretKey, tempRemoteDhPubKey);
+      let roots = CryptoService.advanceRootRatchet(tempRootKey, dhOutput);
+      tempRootKey = roots.nextRootKey;
+      tempReceiveChainKey = roots.nextChainKey;
 
       // Generate a new DH pair and compute new Send Chain
-      this.dhKeyPair = CryptoService.generateKeyPair();
-      dhOutput = CryptoService.computeSharedKey(this.dhKeyPair.secretKey, this.remoteDhPublicKeyBase64);
-      roots = CryptoService.advanceRootRatchet(this.rootKey, dhOutput);
-      this.rootKey = roots.nextRootKey;
-      this.sendChainKey = roots.nextChainKey;
+      tempDhKeyPair = CryptoService.generateKeyPair();
+      dhOutput = CryptoService.computeSharedKey(tempDhKeyPair.secretKey, tempRemoteDhPubKey);
+      roots = CryptoService.advanceRootRatchet(tempRootKey, dhOutput);
+      tempRootKey = roots.nextRootKey;
+      tempSendChainKey = roots.nextChainKey;
 
-      this.receiveCount = 0;
-      this.sendCount = 0;
+      tempReceiveCount = 0;
+      tempSendCount = 0;
     }
 
     // 3. Skip missing messages in current chain
-    while (this.receiveCount < msgNum) {
-      if (!this.receiveChainKey) throw new Error("Receive chain missing");
-      const { nextChainKey, messageKey } = CryptoService.advanceSymmetricRatchet(this.receiveChainKey);
-      this.receiveChainKey = nextChainKey;
-      this.skippedMessageKeys[`${dhPubKey}_${this.receiveCount}`] = messageKey;
-      this.receiveCount++;
+    // Limit skipping to prevent DoS (e.g., max 1000 messages)
+    if (msgNum < tempReceiveCount || msgNum - tempReceiveCount > 1000) {
+      return null;
+    }
+
+    while (tempReceiveCount < msgNum) {
+      if (!tempReceiveChainKey) return null;
+      const { nextChainKey, messageKey } =
+        CryptoService.advanceSymmetricRatchet(tempReceiveChainKey);
+      tempReceiveChainKey = nextChainKey;
+      tempSkippedMessageKeys[`${dhPubKey}_${tempReceiveCount}`] = messageKey;
+      tempReceiveCount++;
     }
 
     // 4. Decrypt current message
-    if (!this.receiveChainKey) throw new Error("Receive chain missing");
-    const { nextChainKey, messageKey } = CryptoService.advanceSymmetricRatchet(this.receiveChainKey);
-    this.receiveChainKey = nextChainKey;
-    this.receiveCount++;
+    if (!tempReceiveChainKey) return null;
+    const { nextChainKey, messageKey } = CryptoService.advanceSymmetricRatchet(tempReceiveChainKey);
+    tempReceiveChainKey = nextChainKey;
+    tempReceiveCount++;
 
-    return CryptoService.decryptMessage(ciphertextBase64, nonceBase64, messageKey);
+    const plaintext = CryptoService.decryptMessage(ciphertextBase64, nonceBase64, messageKey);
+
+    if (plaintext !== null) {
+      // Commit state changes only if decryption succeeded
+      this.rootKey = tempRootKey;
+      this.receiveChainKey = tempReceiveChainKey;
+      this.sendChainKey = tempSendChainKey;
+      this.dhKeyPair = tempDhKeyPair;
+      this.remoteDhPublicKeyBase64 = tempRemoteDhPubKey;
+      this.receiveCount = tempReceiveCount;
+      this.sendCount = tempSendCount;
+      this.previousSendCount = tempPrevSendCount;
+      Object.assign(this.skippedMessageKeys, tempSkippedMessageKeys);
+    }
+
+    return plaintext;
   }
 }

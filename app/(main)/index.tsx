@@ -1,8 +1,17 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import BottomSheet from '@gorhom/bottom-sheet';
+import { useAppStore } from '../../src/store/useAppStore';
 import { FlashList } from '@shopify/flash-list';
 import { MessageEnvelope } from '../../src/types/message';
 import { MessageBubble } from '../../src/components/chat/MessageBubble';
@@ -10,48 +19,52 @@ import { AttachmentSheet } from '../../src/components/chat/AttachmentSheet';
 import { ImageViewer } from '../../src/components/chat/ImageViewer';
 import { CallScreen } from '../../src/components/chat/CallScreen';
 import { MessageService } from '../../src/services/messageService';
-import { CryptoService } from '../../src/services/cryptoService';
+import { CryptoService, RatchetState } from '../../src/services/cryptoService';
 import { MediaService } from '../../src/services/mediaService';
-import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, query, orderBy, onSnapshot, where } from 'firebase/firestore';
 import { firestore } from '../../src/config/firebase';
 import { LocalDatabase } from '../../src/services/localDatabase';
 
 export default function ChatScreen() {
-  const [messages, setMessages] = useState<(MessageEnvelope & { decrypted?: any })[]>([]);
+  const [messages, setMessages] = useState<
+    (MessageEnvelope & { decrypted?: any; decryptedPayload?: any })[]
+  >([]);
   const [text, setText] = useState('');
   const [ratchet, setRatchet] = useState<any>(null); // Replace sharedKey with ratchet
-  const sheetRef = useRef<BottomSheet>(null);
+  const [showAttachmentSheet, setShowAttachmentSheet] = useState(false);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [isViewOnceMode, setIsViewOnceMode] = useState(false);
   const [activeCallId, setActiveCallId] = useState<string | null>(null);
   const [isCalling, setIsCalling] = useState(false);
 
-  // MOCK: In reality, we'd get this from Zustand/Auth context
-  const currentUid = 'user1';
-  const peerUid = 'user2';
-  const pairId = 'pair123';
+  const { currentUser, activePair } = useAppStore();
+  const currentUid = currentUser?.uid || 'user1';
+  const pairId = activePair?.pairId || 'pair123';
 
   // MOCK ECDH Init -> Double Ratchet Init
   useEffect(() => {
-    // We mock the Ratchet generation here for UI demonstration
     const sharedSecret = new Uint8Array(32); // From initial setup
     const initialRemotePubKey = CryptoService.generateKeyPair().publicKey; // Mock
-    const newRatchet = new CryptoService.RatchetState(sharedSecret, true, initialRemotePubKey); // MOCK
+    const newRatchet = new RatchetState(sharedSecret, true, initialRemotePubKey); // MOCK
     setRatchet(newRatchet);
   }, []);
 
-  const loadLocalMessages = () => {
+  const loadLocalMessages = useCallback(() => {
     const localMsgs = LocalDatabase.getMessages(pairId);
-    setMessages(localMsgs);
-  };
+    setMessages(localMsgs || []);
+  }, [pairId]);
 
   useEffect(() => {
     if (!ratchet) return;
-    
+
     // Initial load from local DB
     loadLocalMessages();
-    
-    const q = query(collection(firestore, 'messages'), orderBy('createdAt', 'desc'));
+
+    const q = query(
+      collection(firestore, 'messages'),
+      where('pairId', '==', pairId),
+      orderBy('createdAt', 'desc')
+    );
     const unsubscribe = onSnapshot(q, (snapshot) => {
       let hasNewMessages = false;
 
@@ -59,87 +72,136 @@ export default function ChatScreen() {
         if (change.type === 'added' || change.type === 'modified') {
           const data = change.doc.data() as MessageEnvelope;
           data.id = change.doc.id;
-          
+
           if (data.pairId !== pairId) return;
 
-          let decrypted = null;
           // If we receive a message from the peer, decrypt it
           if (data.senderId !== currentUid) {
-            decrypted = MessageService.decryptMessage(data, ratchet);
-            // Save incoming decrypted message to local DB
+            const decrypted = MessageService.decryptMessage(data, ratchet);
             LocalDatabase.saveMessage(data, decrypted, true);
             hasNewMessages = true;
           } else {
-             // For our own messages, if they are synced, update their status in local DB
-             const existingLocal = LocalDatabase.getMessages(pairId, 1, 0).find(m => m.id === data.id);
-             if (existingLocal) {
-               LocalDatabase.saveMessage({ ...existingLocal, status: 'sent', createdAt: data.createdAt }, existingLocal.decryptedPayload, true);
-               hasNewMessages = true;
-             }
+            // For our own messages, update status without clobbering decryptedPayload
+            if (typeof LocalDatabase.markMessageSynced === 'function') {
+              LocalDatabase.markMessageSynced(data.id, data.status || 'sent', data.createdAt);
+              hasNewMessages = true;
+            } else {
+              const existingLocal = LocalDatabase.getMessages(pairId, 50, 0).find(
+                (m) => m.id === data.id
+              );
+              if (existingLocal) {
+                LocalDatabase.saveMessage(
+                  { ...existingLocal, status: 'sent', createdAt: data.createdAt },
+                  existingLocal.decryptedPayload ?? existingLocal.decrypted,
+                  true
+                );
+                hasNewMessages = true;
+              }
+            }
           }
         } else if (change.type === 'removed') {
-           LocalDatabase.deleteMessage(change.doc.id);
-           hasNewMessages = true;
+          LocalDatabase.deleteMessage(change.doc.id);
+          hasNewMessages = true;
         }
       });
-      
+
       if (hasNewMessages) {
         loadLocalMessages();
       }
     });
 
     return () => unsubscribe();
-  }, [ratchet]);
+  }, [ratchet, pairId, currentUid, loadLocalMessages]);
 
-  const handleDeleteMessage = async (id: string) => {
-    try {
-      // Hard delete from Local Database
-      LocalDatabase.deleteMessage(id);
-      
-      // Update UI immediately
-      loadLocalMessages();
+  const handleDeleteMessage = useCallback(
+    async (id: string) => {
+      try {
+        LocalDatabase.deleteMessage(id);
+        loadLocalMessages();
+      } catch (e) {
+        console.error(e);
+      }
+    },
+    [loadLocalMessages]
+  );
 
-      // Optionally delete from Firestore
-      // await deleteDoc(doc(firestore, 'messages', id));
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  const renderItem = useCallback(
+    ({ item }: any) => (
+      <MessageBubble
+        message={item}
+        isOwn={item.senderId === currentUid}
+        decryptedPayload={item.decryptedPayload ?? item.decrypted}
+        onDeleteMessage={handleDeleteMessage}
+        onOpenImage={(uri) => setViewerImage(uri)}
+      />
+    ),
+    [currentUid, handleDeleteMessage]
+  );
+
+  const keyExtractor = useCallback((item: any) => item.id!, []);
 
   const handleSendText = async () => {
-    if (!text.trim() || !ratchet) return;
-    
-    const payload = { text: text.trim() };
+    const trimmed = text.trim();
+    if (!trimmed || !ratchet) return;
+
+    const payload = { text: trimmed };
     setText('');
-    
+
     const ephemeralParams = isViewOnceMode ? { isViewOnce: true } : {};
     setIsViewOnceMode(false); // Reset after sending
 
-    await MessageService.sendMessage(pairId, currentUid, 'text', payload, ratchet, undefined, ephemeralParams);
+    await MessageService.sendMessage(
+      pairId,
+      currentUid,
+      'text',
+      payload,
+      ratchet,
+      undefined,
+      ephemeralParams
+    );
+    loadLocalMessages();
   };
 
   const handleAttachment = async (option: string) => {
     if (!ratchet) return;
-    
+
     if (option === 'gallery') {
-      const payload = await MediaService.pickAndEncryptImage(ratchet); // assuming mediaService updated too
+      const sharedKey = ratchet.rootKey;
+      const payload = await MediaService.pickAndEncryptImage(sharedKey);
       if (payload) {
         await MessageService.sendMessage(pairId, currentUid, 'image', payload, ratchet);
+        loadLocalMessages();
       }
     } else if (option === 'ping') {
-      // Send an emergency ping that bypasses notification batches
-      await MessageService.sendMessage(pairId, currentUid, 'text', { text: '🚨 Emergency Ping!' }, ratchet);
+      await MessageService.sendMessage(
+        pairId,
+        currentUid,
+        'text',
+        { text: '🚨 Emergency Ping!' },
+        ratchet
+      );
+      loadLocalMessages();
     } else if (option === 'capsule') {
-      // Send a message that unlocks in the future
       const futureTime = Date.now() + 1000 * 60 * 60 * 24; // 24 hours from now
-      await MessageService.sendMessage(pairId, currentUid, 'text', { text: '⏳ Time Capsule' }, ratchet, undefined, { expiresAt: futureTime });
+      await MessageService.sendMessage(
+        pairId,
+        currentUid,
+        'text',
+        { text: '⏳ Time Capsule' },
+        ratchet,
+        undefined,
+        { expiresAt: futureTime }
+      );
+      loadLocalMessages();
+    } else {
+      const label = option.charAt(0).toUpperCase() + option.slice(1);
+      Alert.alert(label, `${label} attachments are coming soon.`);
     }
-    // Implement other options...
   };
 
   const startVideoCall = () => {
     setIsCalling(true);
-    setActiveCallId(null); // startCall will generate one
+    setActiveCallId(null);
   };
 
   if (isCalling) {
@@ -156,77 +218,134 @@ export default function ChatScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
       <View style={styles.header}>
         <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>YOUR PERSON</Text>
-          <Text style={styles.headerSubtitle}>🔒 E2EE Active</Text>
+          <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">
+            {activePair?.peerName?.toUpperCase() || 'YOUR PERSON'}
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            🔒 E2EE Active
+          </Text>
         </View>
         <View style={styles.headerActions}>
-          <TouchableOpacity onPress={() => router.push('/vault')} style={styles.callButton}>
-            <Text style={styles.callIcon}>🔐</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/vault')}
+            style={styles.headerIconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open vault"
+          >
+            <Text style={styles.headerIcon}>🔐</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={startVideoCall} style={styles.callButton}>
-            <Text style={styles.callIcon}>📹</Text>
+          <TouchableOpacity
+            onPress={startVideoCall}
+            style={styles.headerIconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Start video call"
+          >
+            <Text style={styles.headerIcon}>📹</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push('/settings')}>
-            <Text style={styles.settingsIcon}>⚙️</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/settings')}
+            style={styles.headerIconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+          >
+            <Text style={styles.headerIcon}>⚙️</Text>
           </TouchableOpacity>
         </View>
       </View>
-      
-      <KeyboardAvoidingView 
+
+      <KeyboardAvoidingView
         style={styles.chatArea}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <FlashList
-          data={messages}
-          keyExtractor={(item) => item.id!}
-          inverted
-          estimatedItemSize={70}
-          renderItem={({ item }) => (
-            <MessageBubble 
-              message={item} 
-              isOwn={item.senderId === currentUid}
-              decryptedPayload={item.decrypted}
-              onDeleteMessage={handleDeleteMessage}
-            />
-          )}
-        />
-        
+        {messages.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyIcon}>🤫</Text>
+            <Text style={styles.emptyTitle}>Quiet & Encrypted</Text>
+            <Text style={styles.emptyDesc}>
+              Say hello to {activePair?.peerName || 'your person'}. Messages stay end-to-end
+              encrypted.
+            </Text>
+          </View>
+        ) : (
+          <FlashList
+            data={messages}
+            keyExtractor={keyExtractor}
+            // @ts-ignore
+            inverted
+            estimatedItemSize={70}
+            renderItem={renderItem}
+            contentContainerStyle={styles.listContent}
+          />
+        )}
+
+        {isViewOnceMode && (
+          <View style={styles.viewOnceBanner}>
+            <Text style={styles.viewOnceBannerText}>
+              💣 View Once active — next message self-destructs after opening
+            </Text>
+            <TouchableOpacity
+              onPress={() => setIsViewOnceMode(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel view once mode"
+            >
+              <Text style={styles.viewOnceBannerClose}>✕</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         <View style={styles.inputContainer}>
-          <TouchableOpacity style={styles.attachButton} onPress={() => sheetRef.current?.expand()}>
+          <TouchableOpacity
+            style={styles.attachButton}
+            onPress={() => setShowAttachmentSheet(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Attach media or files"
+          >
             <Text style={styles.attachIcon}>+</Text>
           </TouchableOpacity>
-          <TouchableOpacity 
-            style={[styles.viewOnceToggleButton, isViewOnceMode && styles.viewOnceToggleButtonActive]} 
+          <TouchableOpacity
+            style={[
+              styles.viewOnceToggleButton,
+              isViewOnceMode && styles.viewOnceToggleButtonActive,
+            ]}
             onPress={() => setIsViewOnceMode(!isViewOnceMode)}
+            accessibilityRole="button"
+            accessibilityLabel={isViewOnceMode ? 'Disable view once mode' : 'Enable view once mode'}
           >
             <Text style={styles.viewOnceToggleIcon}>{isViewOnceMode ? '💣' : '👁️'}</Text>
           </TouchableOpacity>
           <TextInput
             style={styles.input}
-            placeholder={isViewOnceMode ? "Send View Once..." : "Message..."}
-            placeholderTextColor={isViewOnceMode ? "#ff5555" : "#666666"}
+            placeholder={isViewOnceMode ? 'Send View Once...' : 'Message...'}
+            placeholderTextColor={isViewOnceMode ? '#ff5555' : '#666666'}
             value={text}
             onChangeText={setText}
             multiline
+            accessibilityLabel="Message input field"
           />
-          <TouchableOpacity 
-            style={[styles.sendButton, !text.trim() && { opacity: 0.5 }]} 
+          <TouchableOpacity
+            style={[styles.sendButton, !text.trim() && styles.sendButtonDisabled]}
             onPress={handleSendText}
             disabled={!text.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
           >
             <Text style={styles.sendIcon}>➤</Text>
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
 
-      <AttachmentSheet sheetRef={sheetRef} onSelectOption={handleAttachment} />
-      <ImageViewer 
-        visible={!!viewerImage} 
-        imageUri={viewerImage} 
-        onClose={() => setViewerImage(null)} 
+      <AttachmentSheet
+        visible={showAttachmentSheet}
+        onClose={() => setShowAttachmentSheet(false)}
+        onSelectOption={handleAttachment}
+      />
+      <ImageViewer
+        visible={!!viewerImage}
+        imageUri={viewerImage}
+        onClose={() => setViewerImage(null)}
       />
     </SafeAreaView>
   );
@@ -241,48 +360,99 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: 10,
     paddingHorizontal: 16,
     backgroundColor: '#0a0a0a',
     borderBottomWidth: 1,
     borderBottomColor: '#1a1a1a',
   },
   headerTitleContainer: {
-    alignItems: 'center',
     flex: 1,
+    alignItems: 'flex-start',
+    paddingRight: 12,
   },
   headerTitle: {
     color: '#008b8b',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
-    letterSpacing: 2,
+    letterSpacing: 1.5,
   },
   headerSubtitle: {
-    color: '#666666',
+    color: '#777777',
     fontSize: 11,
     marginTop: 2,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
+    gap: 4,
   },
-  callButton: {
-    padding: 4,
+  headerIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  callIcon: {
-    fontSize: 24,
-  },
-  settingsIcon: {
-    fontSize: 24,
+  headerIcon: {
+    fontSize: 20,
   },
   chatArea: {
     flex: 1,
   },
+  listContent: {
+    paddingVertical: 8,
+  },
+  emptyState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 32,
+  },
+  emptyIcon: {
+    fontSize: 36,
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  emptyDesc: {
+    color: '#777777',
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  viewOnceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#2a1212',
+    borderTopWidth: 1,
+    borderTopColor: '#5a2222',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  viewOnceBannerText: {
+    flex: 1,
+    color: '#ff8888',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  viewOnceBannerClose: {
+    color: '#ff8888',
+    fontSize: 16,
+    paddingHorizontal: 4,
+  },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    padding: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
     backgroundColor: '#0a0a0a',
     borderTopWidth: 1,
     borderTopColor: '#1a1a1a',
@@ -290,13 +460,29 @@ const styles = StyleSheet.create({
   attachButton: {
     width: 40,
     height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+    backgroundColor: '#1a1a1a',
   },
   attachIcon: {
     color: '#008b8b',
-    fontSize: 28,
+    fontSize: 24,
+    fontWeight: '600',
+  },
+  viewOnceToggleButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#1a1a1a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewOnceToggleButtonActive: {
+    backgroundColor: '#ff5555',
+  },
+  viewOnceToggleIcon: {
+    fontSize: 18,
   },
   input: {
     flex: 1,
@@ -305,11 +491,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#1a1a1a',
     borderRadius: 20,
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 12,
+    paddingVertical: 10,
     color: '#ffffff',
     fontSize: 16,
-    marginHorizontal: 8,
+    textAlignVertical: 'center',
   },
   sendButton: {
     width: 40,
@@ -318,25 +503,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#008b8b',
     borderRadius: 20,
-    marginBottom: 2,
+  },
+  sendButtonDisabled: {
+    opacity: 0.45,
   },
   sendIcon: {
     color: '#ffffff',
     fontSize: 16,
-  },
-  viewOnceToggleButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#1a1a1a',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  viewOnceToggleButtonActive: {
-    backgroundColor: '#ff5555',
-  },
-  viewOnceToggleIcon: {
-    fontSize: 18,
   },
 });

@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Image, StyleSheet, TouchableOpacity, Text, Modal } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface ImageViewerProps {
   visible: boolean;
@@ -9,24 +10,47 @@ interface ImageViewerProps {
   onShare?: () => void;
 }
 
-export const ImageViewer: React.FC<ImageViewerProps> = ({ visible, imageUri, onClose, onSave, onShare }) => {
+export const ImageViewer: React.FC<ImageViewerProps> = ({
+  visible,
+  imageUri,
+  onClose,
+  onSave,
+  onShare,
+}) => {
+  const insets = useSafeAreaInsets();
+
   if (!imageUri) return null;
 
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal visible={visible} transparent={true} animationType="fade" onRequestClose={onClose}>
       <View style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.iconButton}>
+        <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) + 8 }]}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Close image viewer"
+          >
             <Text style={styles.icon}>✕</Text>
           </TouchableOpacity>
           <View style={styles.actions}>
             {onShare && (
-              <TouchableOpacity onPress={onShare} style={styles.iconButton}>
+              <TouchableOpacity
+                onPress={onShare}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Share image"
+              >
                 <Text style={styles.icon}>📤</Text>
               </TouchableOpacity>
             )}
             {onSave && (
-              <TouchableOpacity onPress={onSave} style={styles.iconButton}>
+              <TouchableOpacity
+                onPress={onSave}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Save image"
+              >
                 <Text style={styles.icon}>📥</Text>
               </TouchableOpacity>
             )}
@@ -45,26 +69,33 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
-    paddingTop: 48,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     zIndex: 10,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
   },
   actions: {
     flexDirection: 'row',
-    gap: 16,
+    alignItems: 'center',
+    gap: 12,
   },
   iconButton: {
-    padding: 8,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.12)',
   },
   icon: {
     color: '#ffffff',
-    fontSize: 24,
+    fontSize: 20,
   },
   image: {
     flex: 1,

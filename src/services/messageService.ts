@@ -1,8 +1,11 @@
-import { collection, addDoc, setDoc, serverTimestamp, doc, updateDoc, Timestamp } from 'firebase/firestore';
+import { setDoc, serverTimestamp, doc, updateDoc, Timestamp } from 'firebase/firestore';
 import { firestore } from '../config/firebase';
-import { CryptoService, RatchetState } from './cryptoService';
+import { RatchetState } from './cryptoService';
 import { MessageEnvelope, MessageType, MessageStatus } from '../types/message';
 import { LocalDatabase } from './localDatabase';
+import NetInfo from '@react-native-community/netinfo';
+
+let isSyncing = false;
 
 export class MessageService {
   /**
@@ -15,7 +18,7 @@ export class MessageService {
     payload: any,
     ratchet: RatchetState,
     replyTo?: string,
-    ephemeralParams?: { isViewOnce?: boolean, expiresAt?: number }
+    ephemeralParams?: { isViewOnce?: boolean; expiresAt?: number }
   ): Promise<string | null> {
     try {
       // 1. Serialize payload to JSON string
@@ -26,7 +29,7 @@ export class MessageService {
 
       // 3. Create envelope with a generated local ID
       const localId = `msg_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-      
+
       const envelope: MessageEnvelope = {
         id: localId,
         pairId,
@@ -39,7 +42,7 @@ export class MessageService {
         dhPublicKey: encrypted.dhPubKey,
         messageNumber: encrypted.msgNum,
         previousChainLength: encrypted.prevChainLen,
-        ...(ephemeralParams || {})
+        ...(ephemeralParams || {}),
       };
 
       if (replyTo) {
@@ -64,29 +67,61 @@ export class MessageService {
    * Processes the outbox and syncs pending messages to Firestore
    */
   static async syncPendingOutbox() {
-    const pending = LocalDatabase.getPendingEnvelopes();
-    for (const item of pending) {
-      try {
-        const { id, envelope } = item;
-        // Strip out any non-firestore fields if necessary, or push entire envelope
-        const docRef = doc(firestore, 'messages', id);
-        
-        // We ensure createdAt is an actual Firebase server timestamp when it hits the DB
-        const cloudEnvelope = {
-          ...envelope,
-          createdAt: serverTimestamp()
-        };
+    if (isSyncing) return;
 
-        await setDoc(docRef, cloudEnvelope);
-        
-        // On success, mark as synced and remove from queue
-        LocalDatabase.saveMessage({ ...envelope, status: 'sent' }, null, true); // Update isSynced
-        LocalDatabase.removePendingEnvelope(id);
-      } catch (error) {
-        console.error('[MessageService] Failed to sync envelope:', error);
-        // It stays in the pending queue to try again later
+    const state = await NetInfo.fetch();
+    if (!state.isConnected) return; // Wait for network
+
+    isSyncing = true;
+    try {
+      const pending = LocalDatabase.getPendingEnvelopes();
+      for (const item of pending) {
+        const { id, envelope } = item;
+        try {
+          // Strip out any non-firestore fields if necessary, or push entire envelope
+          const docRef = doc(firestore, 'messages', id);
+
+          // We ensure createdAt is an actual Firebase server timestamp when it hits the DB
+          const cloudEnvelope = {
+            ...envelope,
+            createdAt: serverTimestamp(),
+          };
+
+          await setDoc(docRef, cloudEnvelope);
+
+          // On success, mark as synced without overwriting local decrypted payload
+          if (typeof LocalDatabase.markMessageSynced === 'function') {
+            LocalDatabase.markMessageSynced(id, 'sent');
+          } else {
+            const existing = LocalDatabase.getMessageById?.(id);
+            LocalDatabase.saveMessage(
+              { ...envelope, status: 'sent' },
+              existing?.decryptedPayload ?? null,
+              true
+            );
+          }
+          LocalDatabase.removePendingEnvelope(id);
+        } catch (error) {
+          console.error('[MessageService] Failed to sync envelope:', id, error);
+          // It stays in the pending queue to try again later
+          // Optional: Add exponential backoff per item here
+        }
       }
+    } finally {
+      isSyncing = false;
     }
+  }
+
+  /**
+   * Start listening for network connection to automatically retry pending outbox
+   */
+  static startNetworkListener() {
+    NetInfo.addEventListener((state) => {
+      if (state.isConnected && state.isInternetReachable !== false) {
+        console.log('[MessageService] Network online, attempting to sync pending outbox...');
+        MessageService.syncPendingOutbox();
+      }
+    });
   }
 
   /**
@@ -118,13 +153,13 @@ export class MessageService {
     try {
       const msgRef = doc(firestore, 'messages', messageId);
       const updates: any = { status };
-      
+
       if (status === 'delivered') {
         updates.deliveredAt = serverTimestamp();
       } else if (status === 'read') {
         updates.readAt = serverTimestamp();
       }
-      
+
       await updateDoc(msgRef, updates);
     } catch (error) {
       console.error('[MessageService] Error updating status:', error);

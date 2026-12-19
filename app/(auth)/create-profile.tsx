@@ -1,8 +1,23 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Image } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Image,
+  ScrollView,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { useAppStore } from '../../src/store/useAppStore';
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { firestore } from '../../src/config/firebase';
 
 export default function CreateProfileScreen() {
   const [displayName, setDisplayName] = useState('');
@@ -23,78 +38,104 @@ export default function CreateProfileScreen() {
   };
 
   const saveProfile = async () => {
-    if (!displayName.trim()) {
+    const trimmedName = displayName.trim();
+    if (!trimmedName) {
       Alert.alert('Error', 'Please enter a display name');
       return;
     }
 
     setLoading(true);
     try {
-      // Mock saving to Firestore
-      // const uid = auth.currentUser?.uid;
-      // await setDoc(doc(db, 'users', uid), { displayName, avatarUrl, ... });
-      
-      // MOCK
-      setTimeout(() => {
-        setLoading(false);
-        // If not paired, go to pair generation
-        router.replace('/pair/generate');
-      }, 1000);
-    } catch (error: any) {
+      const { currentUser, setCurrentUser } = useAppStore.getState();
+      const uid = currentUser?.uid;
+
+      if (!uid) {
+        throw new Error('User not authenticated');
+      }
+
+      await setDoc(
+        doc(firestore, 'users', uid),
+        {
+          uid,
+          displayName: trimmedName,
+          avatarUri,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      setCurrentUser({ ...currentUser, displayName: trimmedName });
+
+      setLoading(false);
+      router.replace('/pair/generate');
+    } catch {
       setLoading(false);
       Alert.alert('Error', 'Failed to save profile');
     }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
-        style={styles.keyboardView} 
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.header}>
-          <Text style={styles.title}>Your Profile</Text>
-          <Text style={styles.subtitle}>How should your person see you?</Text>
-        </View>
-
-        <View style={styles.form}>
-          <TouchableOpacity style={styles.avatarContainer} onPress={pickImage}>
-            {avatarUri ? (
-              <Image source={{ uri: avatarUri }} style={styles.avatar} />
-            ) : (
-              <View style={styles.avatarPlaceholder}>
-                <Text style={styles.avatarIcon}>📷</Text>
-              </View>
-            )}
-            <View style={styles.editBadge}>
-              <Text style={styles.editBadgeText}>+</Text>
-            </View>
-          </TouchableOpacity>
-
-          <View style={styles.inputContainer}>
-            <TextInput
-              style={styles.input}
-              placeholder="Display Name"
-              placeholderTextColor="#555555"
-              autoCapitalize="words"
-              value={displayName}
-              onChangeText={setDisplayName}
-              editable={!loading}
-            />
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.header}>
+            <Text style={styles.title}>Your Profile</Text>
+            <Text style={styles.subtitle}>How should your person see you?</Text>
           </View>
 
-          <TouchableOpacity 
-            style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={saveProfile}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.buttonText}>Complete Setup</Text>
-            )}
-          </TouchableOpacity>
-        </View>
+          <View style={styles.form}>
+            <TouchableOpacity
+              style={styles.avatarContainer}
+              onPress={pickImage}
+              accessibilityRole="button"
+              accessibilityLabel="Choose profile photo"
+            >
+              {avatarUri ? (
+                <Image source={{ uri: avatarUri }} style={styles.avatar} />
+              ) : (
+                <View style={styles.avatarPlaceholder}>
+                  <Text style={styles.avatarIcon}>📷</Text>
+                </View>
+              )}
+              <View style={styles.editBadge}>
+                <Text style={styles.editBadgeText}>+</Text>
+              </View>
+            </TouchableOpacity>
+
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.input}
+                placeholder="Display Name"
+                placeholderTextColor="#555555"
+                autoCapitalize="words"
+                value={displayName}
+                onChangeText={setDisplayName}
+                editable={!loading}
+              />
+            </View>
+
+            <TouchableOpacity
+              style={[styles.button, loading && styles.buttonDisabled]}
+              onPress={saveProfile}
+              disabled={loading}
+              accessibilityRole="button"
+              accessibilityLabel="Complete Setup"
+            >
+              {loading ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.buttonText}>Complete Setup</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -107,6 +148,9 @@ const styles = StyleSheet.create({
   },
   keyboardView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     padding: 24,
     justifyContent: 'center',
   },
@@ -131,7 +175,7 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 60,
-    marginBottom: 16,
+    marginBottom: 12,
     position: 'relative',
   },
   avatar: {
@@ -169,7 +213,8 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 20,
     fontWeight: 'bold',
-    marginTop: -2,
+    lineHeight: 22,
+    textAlign: 'center',
   },
   inputContainer: {
     width: '100%',
@@ -179,9 +224,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 16,
     height: 56,
+    justifyContent: 'center',
   },
   input: {
-    flex: 1,
     color: '#ffffff',
     fontSize: 18,
   },
@@ -192,7 +237,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 16,
+    marginTop: 8,
   },
   buttonDisabled: {
     opacity: 0.7,

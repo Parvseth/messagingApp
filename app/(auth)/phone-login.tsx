@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-// import { auth } from '@/config/firebase'; // We will set this up later
-// import { signInWithPhoneNumber } from 'firebase/auth';
+import { useAppStore } from '../../src/store/useAppStore';
+import { auth } from '../../src/config/firebase';
+import { signInAnonymously } from 'firebase/auth';
 
 export default function PhoneLoginScreen() {
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -12,18 +24,14 @@ export default function PhoneLoginScreen() {
   const [loading, setLoading] = useState(false);
 
   const requestOTP = async () => {
-    if (!phoneNumber) {
+    if (!phoneNumber.trim()) {
       Alert.alert('Error', 'Please enter a valid phone number');
       return;
     }
-    
+
     setLoading(true);
     try {
-      // Mock for now until Firebase is fully connected
-      // const confirmation = await signInWithPhoneNumber(auth, phoneNumber, appVerifier);
-      // setVerificationId(confirmation.verificationId);
-      
-      // MOCK
+      // MOCK until Firebase Phone Auth reCAPTCHA / native config is connected
       setTimeout(() => {
         setVerificationId('mock-id');
         setLoading(false);
@@ -35,22 +43,20 @@ export default function PhoneLoginScreen() {
   };
 
   const verifyOTP = async () => {
-    if (!verificationCode) {
+    if (!verificationCode.trim()) {
       Alert.alert('Error', 'Please enter the verification code');
       return;
     }
 
     setLoading(true);
     try {
-      // Mock for now
-      // const credential = PhoneAuthProvider.credential(verificationId, verificationCode);
-      // await signInWithCredential(auth, credential);
-      
-      // MOCK
-      setTimeout(() => {
-        setLoading(false);
-        router.replace('/create-profile');
-      }, 1000);
+      const userCredential = await signInAnonymously(auth);
+
+      const { setCurrentUser } = useAppStore.getState();
+      setCurrentUser({ uid: userCredential.user.uid });
+
+      setLoading(false);
+      router.replace('/create-profile');
     } catch (error: any) {
       setLoading(false);
       Alert.alert('Error', error.message);
@@ -58,67 +64,84 @@ export default function PhoneLoginScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
-        style={styles.keyboardView} 
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.header}>
-          <Text style={styles.title}>
-            {verificationId ? 'Verify Code' : 'Your Phone'}
-          </Text>
-          <Text style={styles.subtitle}>
-            {verificationId 
-              ? `Enter the code sent to ${phoneNumber}` 
-              : 'Enter your phone number to get started'}
-          </Text>
-        </View>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.header}>
+            <Text style={styles.title}>{verificationId ? 'Verify Code' : 'Your Phone'}</Text>
+            <Text style={styles.subtitle}>
+              {verificationId
+                ? `Enter the code sent to +${phoneNumber.trim()}`
+                : 'Enter your phone number to get started'}
+            </Text>
+          </View>
 
-        <View style={styles.form}>
-          {!verificationId ? (
-            <View style={styles.inputContainer}>
-              <Text style={styles.prefix}>+</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="1 234 567 8900"
-                placeholderTextColor="#555555"
-                keyboardType="phone-pad"
-                autoComplete="tel"
-                value={phoneNumber}
-                onChangeText={setPhoneNumber}
-                editable={!loading}
-              />
-            </View>
-          ) : (
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={[styles.input, { textAlign: 'center', letterSpacing: 8 }]}
-                placeholder="123456"
-                placeholderTextColor="#555555"
-                keyboardType="number-pad"
-                autoComplete="one-time-code"
-                value={verificationCode}
-                onChangeText={setVerificationCode}
-                maxLength={6}
-                editable={!loading}
-              />
-            </View>
-          )}
-
-          <TouchableOpacity 
-            style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={verificationId ? verifyOTP : requestOTP}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#ffffff" />
+          <View style={styles.form}>
+            {!verificationId ? (
+              <View style={styles.inputContainer}>
+                <Text style={styles.prefix}>+</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="1 234 567 8900"
+                  placeholderTextColor="#555555"
+                  keyboardType="phone-pad"
+                  autoComplete="tel"
+                  value={phoneNumber}
+                  onChangeText={setPhoneNumber}
+                  editable={!loading}
+                />
+              </View>
             ) : (
-              <Text style={styles.buttonText}>
-                {verificationId ? 'Verify' : 'Continue'}
-              </Text>
+              <View style={styles.inputContainer}>
+                <TextInput
+                  style={[styles.input, styles.codeInput]}
+                  placeholder="123456"
+                  placeholderTextColor="#555555"
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                  value={verificationCode}
+                  onChangeText={setVerificationCode}
+                  maxLength={6}
+                  editable={!loading}
+                />
+              </View>
             )}
-          </TouchableOpacity>
-        </View>
+
+            <TouchableOpacity
+              style={[styles.button, loading && styles.buttonDisabled]}
+              onPress={verificationId ? verifyOTP : requestOTP}
+              disabled={loading}
+              accessibilityRole="button"
+            >
+              {loading ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.buttonText}>{verificationId ? 'Verify' : 'Continue'}</Text>
+              )}
+            </TouchableOpacity>
+
+            {verificationId && (
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => {
+                  setVerificationId(null);
+                  setVerificationCode('');
+                }}
+                disabled={loading}
+                accessibilityRole="button"
+              >
+                <Text style={styles.secondaryButtonText}>Change Phone Number</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -131,6 +154,9 @@ const styles = StyleSheet.create({
   },
   keyboardView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     padding: 24,
     justifyContent: 'center',
   },
@@ -146,9 +172,10 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 16,
     color: '#888888',
+    lineHeight: 22,
   },
   form: {
-    gap: 24,
+    gap: 20,
   },
   inputContainer: {
     flexDirection: 'row',
@@ -170,6 +197,10 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 18,
   },
+  codeInput: {
+    textAlign: 'center',
+    letterSpacing: 8,
+  },
   button: {
     backgroundColor: '#008b8b',
     height: 56,
@@ -184,5 +215,14 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 18,
     fontWeight: 'bold',
+  },
+  secondaryButton: {
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryButtonText: {
+    color: '#888888',
+    fontSize: 15,
   },
 });

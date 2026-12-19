@@ -1,6 +1,7 @@
 import { Timestamp } from 'firebase/firestore';
 
-export type MessageType = 'text' | 'image' | 'video' | 'audio' | 'document' | 'contact' | 'location' | 'event';
+export type MessageType =
+  'text' | 'image' | 'video' | 'audio' | 'document' | 'contact' | 'location' | 'event';
 
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read';
 
@@ -9,21 +10,21 @@ export interface MessageEnvelope {
   pairId: string;
   senderId: string;
   type: MessageType;
-  ciphertext: string;      // Encrypted payload
-  nonce: string;           // 24-byte random nonce
+  ciphertext: string; // Encrypted payload
+  nonce: string; // 24-byte random nonce
   status: MessageStatus;
-  
+
   // Double Ratchet specific fields
-  dhPublicKey: string;     // Sender's current ECDH public key (Base64)
-  messageNumber: number;   // Index in the current sending chain
+  dhPublicKey: string; // Sender's current ECDH public key (Base64)
+  messageNumber: number; // Index in the current sending chain
   previousChainLength: number; // For handling out-of-order messages
-  
+
   // Ephemeral fields
   isViewOnce?: boolean;
-  expiresAt?: number;      // Unix timestamp for TTL messages
-  
-  replyTo?: string;        // Message ID for reply threading
-  createdAt: Timestamp | any;    // serverTimestamp or Date depending on local vs remote
+  expiresAt?: number; // Unix timestamp for TTL messages
+
+  replyTo?: string; // Message ID for reply threading
+  createdAt: Timestamp | any; // serverTimestamp or Date depending on local vs remote
   deliveredAt?: Timestamp;
   readAt?: Timestamp;
 }

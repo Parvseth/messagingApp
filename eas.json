@@ -12,6 +12,15 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyBYq8oehUE0D4-xCvWsPi1bACxhIXI5DSs",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "msging-f95d0.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "msging-f95d0",
+        "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "msging-f95d0.firebasestorage.app",
+        "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "361386435752",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:361386435752:web:148ef8b055b124810c8e9d",
+        "EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-05B7RCHKYR"
       }
     },
     "production": {

@@ -1,7 +1,8 @@
 {
   "expo": {
     "name": "ONE",
-    "slug": "one-messaging",
+    "slug": "messaging-e2ee",
+    "scheme": "oneapp",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -42,7 +43,6 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-screen-capture",
       "expo-document-picker",
       "expo-contacts",
       "expo-av",
@@ -54,9 +54,18 @@
           "cameraPermission": "ONE needs access to your camera for video calls.",
           "microphonePermission": "ONE needs access to your microphone for audio and video calls."
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24
+          }
+        }
+      ],
+      "expo-sqlite"
     ],
-    "owner": "parvseths-team",
+    "owner": "parvseth",
     "extra": {
       "router": {
         "origin": false

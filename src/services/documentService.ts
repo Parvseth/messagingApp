@@ -22,13 +22,14 @@ export class DocumentService {
 
       // Read binary
       const base64Data = await FileSystem.readAsStringAsync(fileUri, {
+        // @ts-ignore
         encoding: FileSystem.EncodingType.Base64,
       });
-      const binaryData = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
+      const binaryData = Uint8Array.from(atob(base64Data), (c) => c.charCodeAt(0));
 
       // Encrypt binary
       const encryptedPayload = CryptoService.encryptBinary(binaryData, sharedKey);
-      
+
       // Generate a unique filename
       const fileName = `doc_${Date.now()}.enc`;
       const storageRef = ref(storage, `documents/${fileName}`);

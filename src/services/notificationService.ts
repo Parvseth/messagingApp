@@ -6,11 +6,12 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { firestore } from '../config/firebase';
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async () =>
+    ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+    }) as any,
 });
 
 export class NotificationService {
@@ -29,12 +30,12 @@ export class NotificationService {
     if (Device.isDevice) {
       const { status: existingStatus } = await Notifications.getPermissionsAsync();
       let finalStatus = existingStatus;
-      
+
       if (existingStatus !== 'granted') {
         const { status } = await Notifications.requestPermissionsAsync();
         finalStatus = status;
       }
-      
+
       if (finalStatus !== 'granted') {
         console.warn('Failed to get push token for push notification!');
         return null;
@@ -43,17 +44,16 @@ export class NotificationService {
       try {
         const projectId =
           Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
-        
+
         token = (
           await Notifications.getExpoPushTokenAsync({
             projectId,
           })
         ).data;
-        
+
         // Save to Firestore user doc
         const userRef = doc(firestore, 'users', uid);
         await updateDoc(userRef, { pushToken: token });
-        
       } catch (e) {
         console.warn('Error getting push token', e);
       }

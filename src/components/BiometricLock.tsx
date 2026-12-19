@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, AppState, AppStateStatus } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 
@@ -6,43 +6,25 @@ interface BiometricLockProps {
   children: React.ReactNode;
 }
 
+const GRACE_PERIOD_MS = 30000; // 30 seconds
+
 export const BiometricLock: React.FC<BiometricLockProps> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isSupported, setIsSupported] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
+  const backgroundTime = useRef<number | null>(null);
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  const isSupportedRef = useRef(isSupported);
 
   useEffect(() => {
-    checkSupport();
-    
-    // Listen for app state changes to re-authenticate when coming from background
-    const subscription = AppState.addEventListener('change', handleAppStateChange);
-    return () => subscription.remove();
-  }, []);
+    isAuthenticatedRef.current = isAuthenticated;
+  }, [isAuthenticated]);
 
-  const handleAppStateChange = (nextAppState: AppStateStatus) => {
-    if (nextAppState === 'background' || nextAppState === 'inactive') {
-      setIsAuthenticated(false);
-    } else if (nextAppState === 'active') {
-      if (isSupported && !isAuthenticated) {
-        authenticate();
-      }
-    }
-  };
+  useEffect(() => {
+    isSupportedRef.current = isSupported;
+  }, [isSupported]);
 
-  const checkSupport = async () => {
-    const hasHardware = await LocalAuthentication.hasHardwareAsync();
-    const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-    
-    if (hasHardware && isEnrolled) {
-      setIsSupported(true);
-      authenticate();
-    } else {
-      // If biometrics aren't supported/enrolled, we bypass (or we could enforce a PIN)
-      setIsAuthenticated(true);
-    }
-  };
-
-  const authenticate = async () => {
+  const authenticate = useCallback(async () => {
     try {
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: 'Unlock ONE',
@@ -55,42 +37,105 @@ export const BiometricLock: React.FC<BiometricLockProps> = ({ children }) => {
         setIsAuthenticated(true);
         setFailedAttempts(0);
       } else {
-        setFailedAttempts(prev => prev + 1);
+        setFailedAttempts((prev) => prev + 1);
       }
     } catch (e) {
       console.warn('Biometric authentication failed:', e);
-      setFailedAttempts(prev => prev + 1);
+      setFailedAttempts((prev) => prev + 1);
     }
-  };
+  }, []);
+
+  const checkSupport = useCallback(async () => {
+    const hasHardware = await LocalAuthentication.hasHardwareAsync();
+    const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+
+    if (hasHardware && isEnrolled) {
+      setIsSupported(true);
+      isSupportedRef.current = true;
+      authenticate();
+    } else {
+      // If biometrics aren't supported/enrolled, we bypass (or we could enforce a PIN)
+      setIsAuthenticated(true);
+      isAuthenticatedRef.current = true;
+    }
+  }, [authenticate]);
+
+  useEffect(() => {
+    checkSupport();
+
+    const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      if (nextAppState === 'background' || nextAppState === 'inactive') {
+        if (isAuthenticatedRef.current && backgroundTime.current === null) {
+          backgroundTime.current = Date.now();
+        }
+      } else if (nextAppState === 'active') {
+        if (isSupportedRef.current && !isAuthenticatedRef.current) {
+          authenticate();
+        } else if (
+          isSupportedRef.current &&
+          isAuthenticatedRef.current &&
+          backgroundTime.current !== null
+        ) {
+          const timeAway = Date.now() - backgroundTime.current;
+          backgroundTime.current = null;
+          if (timeAway > GRACE_PERIOD_MS) {
+            setIsAuthenticated(false);
+            authenticate();
+          }
+        } else {
+          backgroundTime.current = null;
+        }
+      }
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription.remove();
+  }, [authenticate, checkSupport]);
 
   if (!isSupported) {
     return <>{children}</>;
   }
 
-  if (!isAuthenticated) {
-    return (
-      <View style={styles.container}>
-        <Text style={styles.title}>🔒 ONE</Text>
-        <Text style={styles.subtitle}>Secured Chat</Text>
-        
-        {failedAttempts > 0 && (
-          <Text style={styles.errorText}>Authentication failed. Please try again.</Text>
-        )}
-        
-        <TouchableOpacity style={styles.button} onPress={authenticate}>
-          <Text style={styles.buttonText}>Unlock</Text>
-        </TouchableOpacity>
-
-        {failedAttempts >= 5 && (
-          <Text style={styles.warningText}>
-            Too many failed attempts. To protect your data, the app will reset and clear all keys if this continues.
+  return (
+    <View style={{ flex: 1 }}>
+      {children}
+      {!isAuthenticated && (
+        <View
+          style={[StyleSheet.absoluteFill, styles.container, { zIndex: 9999 }]}
+          accessible={true}
+          accessibilityViewIsModal={true}
+        >
+          <Text style={styles.title} accessibilityRole="header">
+            🔒 ONE
           </Text>
-        )}
-      </View>
-    );
-  }
+          <Text style={styles.subtitle}>Secured Chat</Text>
 
-  return <>{children}</>;
+          {failedAttempts > 0 && (
+            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+              Authentication failed. Please try again.
+            </Text>
+          )}
+
+          <TouchableOpacity
+            style={styles.button}
+            onPress={authenticate}
+            accessibilityRole="button"
+            accessibilityLabel="Unlock Application"
+            accessibilityHint="Prompts for biometric authentication to unlock the app"
+          >
+            <Text style={styles.buttonText}>Unlock</Text>
+          </TouchableOpacity>
+
+          {failedAttempts >= 5 && (
+            <Text style={styles.warningText} accessibilityLiveRegion="assertive">
+              Too many failed attempts. To protect your data, the app will reset and clear all keys
+              if this continues.
+            </Text>
+          )}
+        </View>
+      )}
+    </View>
+  );
 };
 
 const styles = StyleSheet.create({

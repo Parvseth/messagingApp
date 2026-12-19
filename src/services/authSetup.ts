@@ -63,6 +63,6 @@ export async function fetchPeerPublicKey(peerUid: string): Promise<string | null
     const data = peerSnap.data() as UserProfile;
     return data.publicKey || null;
   }
-  
+
   return null;
 }

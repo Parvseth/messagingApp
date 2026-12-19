@@ -10,17 +10,17 @@ export class ContactService {
       }
 
       // NOTE: expo-contacts doesn't have a built-in UI picker for a single contact.
-      // In a real app, you would fetch the list and build a UI, 
+      // In a real app, you would fetch the list and build a UI,
       // or use a community library like `react-native-pick-contact`
       // For MVP, we'll fetch the first contact.
-      
+
       const { data } = await Contacts.getContactsAsync({
         fields: [Contacts.Fields.PhoneNumbers, Contacts.Fields.Emails],
       });
 
       if (data.length > 0) {
         const contact = data[0];
-        
+
         // Generate a simple vCard string
         let vCard = `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name}\n`;
         if (contact.phoneNumbers && contact.phoneNumbers.length > 0) {

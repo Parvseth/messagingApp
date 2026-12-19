@@ -20,16 +20,17 @@ export class MediaService {
 
       const asset = result.assets[0];
       const imageUri = asset.uri;
-      
+
       // Read binary
       const base64Data = await FileSystem.readAsStringAsync(imageUri, {
+        // @ts-ignore
         encoding: FileSystem.EncodingType.Base64,
       });
-      const binaryData = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
+      const binaryData = Uint8Array.from(atob(base64Data), (c) => c.charCodeAt(0));
 
       // Encrypt binary
       const encryptedPayload = CryptoService.encryptBinary(binaryData, sharedKey);
-      
+
       // Generate a unique filename
       const fileName = `media_${Date.now()}.enc`;
       const storageRef = ref(storage, `media/${fileName}`);
@@ -51,12 +52,15 @@ export class MediaService {
     }
   }
 
-  static async downloadAndDecryptImage(payload: MediaPayload, sharedKey: Uint8Array): Promise<string | null> {
+  static async downloadAndDecryptImage(
+    payload: MediaPayload,
+    sharedKey: Uint8Array
+  ): Promise<string | null> {
     if (!payload.storageUrl) return null;
     try {
       const response = await fetch(payload.storageUrl);
       const encryptedPayload = await response.json();
-      
+
       const decryptedBytes = CryptoService.decryptBinary(
         encryptedPayload.ciphertext,
         encryptedPayload.nonce,
@@ -67,12 +71,14 @@ export class MediaService {
 
       // Convert back to base64
       let binary = '';
-      decryptedBytes.forEach(b => binary += String.fromCharCode(b));
+      decryptedBytes.forEach((b) => (binary += String.fromCharCode(b)));
       const base64Data = btoa(binary);
 
+      // @ts-ignore
       const localImagePath = FileSystem.cacheDirectory + `decrypted_${Date.now()}.jpg`;
-      
+
       await FileSystem.writeAsStringAsync(localImagePath, base64Data, {
+        // @ts-ignore
         encoding: FileSystem.EncodingType.Base64,
       });
 

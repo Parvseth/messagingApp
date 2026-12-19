@@ -17,6 +17,11 @@ service cloud.firestore {
       allow write: if request.auth != null && request.auth.uid == userId;
     }
 
+    // Invites Collection
+    match /invites/{inviteId} {
+      allow read, create, update: if request.auth != null;
+    }
+
     // Pairs Collection
     match /pairs/{pairId} {
       // A user can read/create a pair if they are part of it
@@ -26,21 +31,24 @@ service cloud.firestore {
 
     // Encrypted Messages Collection
     match /messages/{messageId} {
-      // READ: Allowed if authenticated
-      allow read: if request.auth != null;
+      // READ: Allowed ONLY if the caller is a participant of the pair
+      allow read: if request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/pairs/$(resource.data.pairId)).data.participants;
 
       // CREATE: Allowed ONLY if:
       // 1. Caller is an authorized participant
       // 2. The senderId matches the caller's Firebase Auth UID
-      // 3. Payload strictly contains ciphertext and nonce
+      // 3. Payload strictly contains required fields
       // 4. Plaintext fields are strictly forbidden
       allow create: if request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.participants
         && request.resource.data.senderId == request.auth.uid
-        && request.resource.data.keys().hasAll(['ciphertext', 'nonce', 'senderId', 'pairId', 'createdAt', 'type', 'status'])
+        && request.resource.data.keys().hasAll(['ciphertext', 'nonce', 'senderId', 'pairId', 'createdAt', 'type', 'status', 'dhPublicKey', 'messageNumber', 'previousChainLength'])
         && !request.resource.data.keys().hasAny(['text', 'message', 'plaintext', 'payload']);
 
-      // UPDATE: Allow updating status (delivered, read)
+      // UPDATE: Allow updating status (delivered, read) by recipient
       allow update: if request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/pairs/$(resource.data.pairId)).data.participants
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'deliveredAt', 'readAt']);
 
       allow delete: if false;

@@ -15,7 +15,7 @@ export class EventService {
       const calendars = await Calendar.getCalendarsAsync(Calendar.EntityTypes.EVENT);
       if (calendars.length === 0) return false;
 
-      const defaultCalendar = calendars.find(c => c.isPrimary) || calendars[0];
+      const defaultCalendar = calendars.find((c) => c.isPrimary) || calendars[0];
 
       await Calendar.createEventAsync(defaultCalendar.id, {
         title: payload.title,

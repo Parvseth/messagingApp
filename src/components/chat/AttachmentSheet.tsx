@@ -1,22 +1,19 @@
-import React, { useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import BottomSheet, { BottomSheetBackdrop } from '@gorhom/bottom-sheet';
+import React from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Modal } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface AttachmentSheetProps {
-  sheetRef: React.RefObject<BottomSheet>;
+  visible: boolean;
+  onClose: () => void;
   onSelectOption: (option: string) => void;
 }
 
-export const AttachmentSheet: React.FC<AttachmentSheetProps> = ({ sheetRef, onSelectOption }) => {
-  const snapPoints = useMemo(() => ['50%'], []);
-
-  const renderBackdrop = useCallback(
-    (props: any) => (
-      <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} />
-    ),
-    []
-  );
-
+export const AttachmentSheet: React.FC<AttachmentSheetProps> = ({
+  visible,
+  onClose,
+  onSelectOption,
+}) => {
+  const insets = useSafeAreaInsets();
   const options = [
     { id: 'camera', icon: '📷', label: 'Camera' },
     { id: 'gallery', icon: '🖼️', label: 'Gallery' },
@@ -29,65 +26,126 @@ export const AttachmentSheet: React.FC<AttachmentSheetProps> = ({ sheetRef, onSe
   ];
 
   return (
-    <BottomSheet
-      ref={sheetRef}
-      index={-1}
-      snapPoints={snapPoints}
-      backdropComponent={renderBackdrop}
-      enablePanDownToClose
-      backgroundStyle={{ backgroundColor: '#121212' }}
-      handleIndicatorStyle={{ backgroundColor: '#555555' }}
-    >
-      <View style={styles.container}>
-        <Text style={styles.title}>Attach File</Text>
-        <View style={styles.grid}>
-          {options.map((option) => (
-            <TouchableOpacity 
-              key={option.id} 
-              style={styles.option}
-              onPress={() => {
-                sheetRef.current?.close();
-                onSelectOption(option.id);
-              }}
+    <Modal visible={visible} transparent={true} animationType="slide" onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <TouchableOpacity
+          style={styles.backdrop}
+          activeOpacity={1}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close attachment menu"
+        />
+        <View style={[styles.sheetContent, { paddingBottom: Math.max(insets.bottom, 20) + 12 }]}>
+          <View style={styles.handle} />
+          <View style={styles.headerRow}>
+            <View style={styles.headerSpacer} />
+            <Text style={styles.title}>Attach</Text>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
             >
-              <View style={styles.iconContainer}>
-                <Text style={styles.icon}>{option.icon}</Text>
-              </View>
-              <Text style={styles.label}>{option.label}</Text>
+              <Text style={styles.closeIcon}>✕</Text>
             </TouchableOpacity>
-          ))}
+          </View>
+          <View style={styles.grid}>
+            {options.map((option) => (
+              <TouchableOpacity
+                key={option.id}
+                style={styles.option}
+                accessibilityRole="button"
+                accessibilityLabel={`Attach ${option.label}`}
+                onPress={() => {
+                  onClose();
+                  onSelectOption(option.id);
+                }}
+              >
+                <View style={styles.iconContainer}>
+                  <Text style={styles.icon}>{option.icon}</Text>
+                </View>
+                <Text style={styles.label} numberOfLines={1}>
+                  {option.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
       </View>
-    </BottomSheet>
+    </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  modalOverlay: {
     flex: 1,
-    padding: 24,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  sheetContent: {
+    backgroundColor: '#121212',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    maxHeight: '80%',
+    borderTopWidth: 1,
+    borderColor: '#242424',
+  },
+  handle: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#555555',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  headerSpacer: {
+    width: 36,
+    height: 36,
   },
   title: {
     color: '#ffffff',
     fontSize: 18,
     fontWeight: 'bold',
-    marginBottom: 24,
     textAlign: 'center',
+  },
+  closeButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: '#1e1e1e',
+  },
+  closeIcon: {
+    color: '#aaaaaa',
+    fontSize: 16,
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
   },
   option: {
-    width: '30%',
+    width: '25%',
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 20,
+    paddingHorizontal: 4,
   },
   iconContainer: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: '#1a1a1a',
     alignItems: 'center',
     justifyContent: 'center',
@@ -99,7 +157,8 @@ const styles = StyleSheet.create({
     fontSize: 24,
   },
   label: {
-    color: '#aaaaaa',
+    color: '#cccccc',
     fontSize: 12,
+    textAlign: 'center',
   },
 });
